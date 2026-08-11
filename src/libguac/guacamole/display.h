@@ -418,6 +418,43 @@ guac_display_layer* guac_display_alloc_buffer(guac_display* display, int opaque)
 void guac_display_free_layer(guac_display_layer* display_layer);
 
 /**
+ * Stores raw H.264 NAL unit data on the given layer for passthrough to
+ * clients during the next frame flush. When H.264 data is set, the display
+ * will send it directly to clients instead of encoding the layer's pixel data
+ * as JPEG/PNG/WebP for the affected region.
+ *
+ * This function acquires the display's pending_frame lock internally and must
+ * NOT be called while that lock is already held by the calling thread.
+ *
+ * @param layer
+ *     The layer to set H.264 data on.
+ *
+ * @param data
+ *     The raw H.264 NAL unit data (Annex B format).
+ *
+ * @param length
+ *     The length of the H.264 data in bytes.
+ *
+ * @param is_keyframe
+ *     Non-zero if this data contains an IDR (keyframe), zero otherwise.
+ *
+ * @param x
+ *     The X coordinate of the region this data covers.
+ *
+ * @param y
+ *     The Y coordinate of the region this data covers.
+ *
+ * @param width
+ *     The width of the region this data covers, in pixels.
+ *
+ * @param height
+ *     The height of the region this data covers, in pixels.
+ */
+void guac_display_layer_set_h264(guac_display_layer* layer,
+        const unsigned char* data, uint32_t length, int is_keyframe,
+        int x, int y, int width, int height);
+
+/**
  * Returns a layer representing the current mouse cursor icon. Changes to the
  * contents of this layer will affect the remote mouse cursor after the current
  * pending frame is complete.

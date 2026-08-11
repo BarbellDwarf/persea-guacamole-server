@@ -669,6 +669,11 @@ typedef struct guac_rdp_settings {
     int enable_gfx;
 
     /**
+     * Whether H.264 passthrough is enabled (GfxH264/GfxAVC444 negotiation).
+     */
+    int enable_h264;
+
+    /**
      * Whether multi-touch support is enabled.
      */
     int enable_touch;

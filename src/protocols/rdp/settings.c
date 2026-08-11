@@ -99,6 +99,7 @@ const char* GUAC_RDP_CLIENT_ARGS[] = {
     "disable-offscreen-caching",
     "disable-glyph-caching",
     "disable-gfx",
+    "enable-h264",
     "preconnection-id",
     "preconnection-blob",
     "timezone",
@@ -439,6 +440,12 @@ enum RDP_ARGS_IDX {
      * Graphics Pipeline Extension should be used if available.
      */
     IDX_DISABLE_GFX,
+
+    /**
+     * Whether H.264 passthrough should be enabled, negotiating GfxH264 and
+     * GfxAVC444 with the RDP server.
+     */
+    IDX_ENABLE_H264,
 
     /**
      * The preconnection ID to send within the preconnection PDU when
@@ -1305,6 +1312,11 @@ guac_rdp_settings* guac_rdp_parse_args(guac_user* user,
         !guac_user_parse_args_boolean(user, GUAC_RDP_CLIENT_ARGS, argv,
                 IDX_DISABLE_GFX, 0);
 
+    /* H.264 passthrough enable/disable */
+    settings->enable_h264 =
+        guac_user_parse_args_boolean(user, GUAC_RDP_CLIENT_ARGS, argv,
+                IDX_ENABLE_H264, 0);
+
     /* Session color depth */
     settings->color_depth =
         guac_user_parse_args_int(user, GUAC_RDP_CLIENT_ARGS, argv,
@@ -1634,6 +1646,10 @@ void guac_rdp_push_settings(guac_client* client,
 
         freerdp_settings_set_bool(rdp_settings, FreeRDP_SupportGraphicsPipeline, TRUE);
         freerdp_settings_set_bool(rdp_settings, FreeRDP_RemoteFxCodec, TRUE);
+        if (guac_settings->enable_h264) {
+            freerdp_settings_set_bool(rdp_settings, FreeRDP_GfxH264, TRUE);
+            freerdp_settings_set_bool(rdp_settings, FreeRDP_GfxAVC444, FALSE);
+        }
 
         if (freerdp_settings_get_uint32(rdp_settings, FreeRDP_ColorDepth) != RDP_GFX_REQUIRED_DEPTH) {
             guac_client_log(client, GUAC_LOG_WARNING, "Ignoring requested "
@@ -1893,6 +1909,10 @@ void guac_rdp_push_settings(guac_client* client,
 
         rdp_settings->SupportGraphicsPipeline = TRUE;
         rdp_settings->RemoteFxCodec = TRUE;
+        if (settings->enable_h264) {
+            rdp_settings->GfxH264 = TRUE;
+            rdp_settings->GfxAVC444 = FALSE;
+        }
 
         if (rdp_settings->ColorDepth != RDP_GFX_REQUIRED_DEPTH) {
             guac_client_log(client, GUAC_LOG_WARNING, "Ignoring requested "

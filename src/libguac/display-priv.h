@@ -318,6 +318,19 @@ struct guac_display_render_thread {
 };
 
 /**
+ * A queued H.264 frame awaiting delivery to clients. Frames are queued
+ * because guac_display may defer frame flushes, and H.264 requires ALL
+ * frames in sequence (losing a P-frame breaks the reference chain).
+ */
+struct guac_h264_frame {
+    unsigned char* data;
+    uint32_t length;
+    int is_keyframe;
+    guac_rect rect;
+    struct guac_h264_frame* next;
+};
+
+/**
  * Approximation of how often a region of a layer is modified, as well as what
  * changes have been made to that region since the last frame. This information
  * is used to help advise future optimizations, such as whether lossy
@@ -619,6 +632,37 @@ struct guac_display_layer {
      * modifying or reading this member.
      */
     guac_display_layer* next_removed;
+
+    /* ---------------- H.264 PASSTHROUGH DATA ---------------- */
+
+    /**
+     * Head of the queue of pending H.264 frames. Frames are appended by
+     * guac_display_layer_set_h264() and consumed during plan application.
+     * Frames are queued because guac_display may defer frame flushes, and
+     * H.264 requires ALL frames in sequence (losing a P-frame breaks the
+     * reference chain).
+     *
+     * IMPORTANT: The display-level pending_frame.lock MUST be acquired before
+     * modifying or reading this member.
+     */
+    struct guac_h264_frame* h264_queue;
+
+    /**
+     * Tail of the H.264 frame queue for O(1) append.
+     */
+    struct guac_h264_frame* h264_queue_tail;
+
+    /**
+     * Number of frames currently in the H.264 queue.
+     */
+    int h264_queue_length;
+
+    /**
+     * Non-zero if at least one H.264 keyframe has been sent to clients for
+     * this layer. P-frames are only sent after a keyframe has established
+     * the decoder reference state.
+     */
+    int h264_keyframe_sent;
 
 };
 

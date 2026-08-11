@@ -20,6 +20,7 @@
 #include "display-priv.h"
 #include "guacamole/assert.h"
 #include "guacamole/display.h"
+#include "guacamole/mem.h"
 #include "guacamole/rect.h"
 #include "guacamole/rwlock.h"
 
@@ -330,6 +331,46 @@ void guac_display_layer_close_cairo(guac_display_layer* layer, guac_display_laye
     /* Apply any hinting regarding scroll/copy optimization */
     if (context->hint_from != NULL)
         context->hint_from->pending_frame.search_for_copies = 1;
+
+    guac_rwlock_release_lock(&display->pending_frame.lock);
+
+}
+
+void guac_display_layer_set_h264(guac_display_layer* layer,
+        const unsigned char* data, uint32_t length, int is_keyframe,
+        int x, int y, int width, int height) {
+
+    guac_display* display = layer->display;
+    guac_rwlock_acquire_write_lock(&display->pending_frame.lock);
+
+    /* Allocate a new queue entry and copy NAL unit data */
+    struct guac_h264_frame* frame = guac_mem_alloc(sizeof(struct guac_h264_frame));
+    frame->data = guac_mem_alloc(length);
+    memcpy(frame->data, data, length);
+    frame->length = length;
+    frame->is_keyframe = is_keyframe;
+    guac_rect_init(&frame->rect, x, y, width, height);
+    frame->next = NULL;
+
+    /* Append to queue */
+    if (layer->h264_queue_tail != NULL)
+        layer->h264_queue_tail->next = frame;
+    else
+        layer->h264_queue = frame;
+    layer->h264_queue_tail = frame;
+    layer->h264_queue_length++;
+
+    /* Cap queue at 120 frames (~2 seconds at 60fps) to prevent unbounded
+     * growth if frame flushes are stalled. Drop oldest frame from head. */
+    while (layer->h264_queue_length > 120 && layer->h264_queue != NULL) {
+        struct guac_h264_frame* old = layer->h264_queue;
+        layer->h264_queue = old->next;
+        if (layer->h264_queue == NULL)
+            layer->h264_queue_tail = NULL;
+        guac_mem_free(old->data);
+        guac_mem_free(old);
+        layer->h264_queue_length--;
+    }
 
     guac_rwlock_release_lock(&display->pending_frame.lock);
 

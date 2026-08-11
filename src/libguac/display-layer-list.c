@@ -363,6 +363,15 @@ void guac_display_free_removed_layers(guac_display* display,
         guac_mem_free(current->last_frame.buffer);
         guac_mem_free(current->pending_frame_cells);
 
+        /* Free any queued H.264 frames */
+        struct guac_h264_frame* h264_frame = current->h264_queue;
+        while (h264_frame != NULL) {
+            struct guac_h264_frame* next = h264_frame->next;
+            guac_mem_free(h264_frame->data);
+            guac_mem_free(h264_frame);
+            h264_frame = next;
+        }
+
         pthread_mutex_destroy(&current->path_lock);
 
         if (layer->index != 0) {

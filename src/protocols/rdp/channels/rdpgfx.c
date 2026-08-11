@@ -24,13 +24,121 @@
 #include "settings.h"
 
 #include <freerdp/client/rdpgfx.h>
+#include <freerdp/channels/rdpgfx.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/gdi/gfx.h>
 #include <freerdp/event.h>
 #include <guacamole/client.h>
+#include <guacamole/display.h>
 
 #include <stdlib.h>
 #include <string.h>
+
+/**
+ * Check if a H.264 NAL unit buffer contains a keyframe (IDR slice or SPS).
+ */
+static int guac_rdp_h264_is_keyframe(const BYTE* data, UINT32 length) {
+    for (UINT32 i = 0; i + 3 < length; i++) {
+        if (data[i] == 0 && data[i+1] == 0) {
+            int offset = -1;
+            if (data[i+2] == 1)
+                offset = i + 3;
+            else if (i + 4 < length && data[i+2] == 0 && data[i+3] == 1)
+                offset = i + 4;
+            if (offset >= 0 && (UINT32) offset < length) {
+                int nal_type = data[offset] & 0x1F;
+                if (nal_type == 5 || nal_type == 7)
+                    return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/**
+ * Wrapper for the FreeRDP GDI SurfaceCommand callback. Intercepts AVC420
+ * and AVC444 commands to store raw H.264 NAL units on the display layer
+ * for passthrough to clients during the next frame flush.
+ *
+ * The original handler is always called to perform GDI decoding, which
+ * updates the pixel buffer and dirty tracking. The H.264 data is sent
+ * to clients by the display worker pipeline (in guac_display_plan_apply)
+ * instead of encoding the pixel data as JPEG/PNG/WebP.
+ */
+static UINT guac_rdp_gfx_surface_command(RdpgfxClientContext* context,
+        const RDPGFX_SURFACE_COMMAND* cmd) {
+
+    /* gfx->custom points to rdpGdi (set by gdi_graphics_pipeline_init) */
+    rdpGdi* gdi = (rdpGdi*) context->custom;
+    rdpContext* rdp_context = gdi->context;
+    guac_client* client = ((rdp_freerdp_context*) rdp_context)->client;
+    guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
+
+    /* Save H.264 NAL data BEFORE calling the original handler. The original
+     * GDI handler may free or modify cmd->extra data during AVC decoding,
+     * so we must copy it while it's still valid. */
+    unsigned char* saved_h264 = NULL;
+    UINT32 saved_length = 0;
+    int saved_keyframe = 0;
+
+    if (cmd->codecId == RDPGFX_CODECID_AVC420 && cmd->extra != NULL) {
+        RDPGFX_AVC420_BITMAP_STREAM* avc420 =
+                (RDPGFX_AVC420_BITMAP_STREAM*) cmd->extra;
+        if (avc420->data != NULL && avc420->length > 0) {
+            saved_length = avc420->length;
+            saved_h264 = malloc(saved_length);
+            if (saved_h264 != NULL) {
+                memcpy(saved_h264, avc420->data, saved_length);
+                saved_keyframe = guac_rdp_h264_is_keyframe(
+                        saved_h264, saved_length);
+            }
+        }
+    }
+    else if ((cmd->codecId == RDPGFX_CODECID_AVC444
+           || cmd->codecId == RDPGFX_CODECID_AVC444v2)
+           && cmd->extra != NULL) {
+        RDPGFX_AVC444_BITMAP_STREAM* avc444 =
+                (RDPGFX_AVC444_BITMAP_STREAM*) cmd->extra;
+        if (avc444->bitstream[0].data != NULL
+                && avc444->bitstream[0].length > 0) {
+            saved_length = avc444->bitstream[0].length;
+            saved_h264 = malloc(saved_length);
+            if (saved_h264 != NULL) {
+                memcpy(saved_h264, avc444->bitstream[0].data, saved_length);
+                saved_keyframe = guac_rdp_h264_is_keyframe(
+                        saved_h264, saved_length);
+            }
+        }
+    }
+
+    /* Run normal GDI decode — this calls BeginPaint/EndPaint internally,
+     * updates the pixel buffer, and marks the dirty region. Must happen
+     * after we've saved the H.264 data above. */
+    UINT result = CHANNEL_RC_OK;
+    pcRdpgfxSurfaceCommand orig =
+            (pcRdpgfxSurfaceCommand) rdp_client->orig_surface_command;
+    if (orig != NULL)
+        result = orig(context, cmd);
+
+    /* Store saved H.264 data on the display layer for passthrough.
+     * guac_display_layer_set_h264 acquires pending_frame.lock internally,
+     * which is safe since EndPaint has already released it above. */
+    if (saved_h264 != NULL) {
+        guac_display_layer* default_layer =
+                guac_display_default_layer(rdp_client->display);
+        guac_display_layer_set_h264(default_layer,
+                saved_h264, saved_length, saved_keyframe,
+                cmd->left, cmd->top, cmd->width, cmd->height);
+        guac_client_log(client, GUAC_LOG_TRACE,
+                "H.264 passthrough: %u bytes, %s, %ux%u at %u,%u",
+                saved_length,
+                saved_keyframe ? "keyframe" : "delta",
+                cmd->width, cmd->height, cmd->left, cmd->top);
+        free(saved_h264);
+    }
+
+    return result;
+}
 
 /**
  * Callback which associates handlers specific to Guacamole with the
@@ -63,12 +171,24 @@ static void guac_rdp_rdpgfx_channel_connected(rdpContext* context,
     RdpgfxClientContext* rdpgfx = (RdpgfxClientContext*) args->pInterface;
     rdpGdi* gdi = context->gdi;
 
-    if (!gdi_graphics_pipeline_init(gdi, rdpgfx))
+    if (!gdi_graphics_pipeline_init(gdi, rdpgfx)) {
         guac_client_log(client, GUAC_LOG_WARNING, "Rendering backend for RDPGFX "
                 "channel could not be loaded. Graphics may not render at all!");
-    else
+    }
+    else {
         guac_client_log(client, GUAC_LOG_DEBUG, "RDPGFX channel will be used for "
                 "the RDP Graphics Pipeline Extension.");
+
+        /* Wrap SurfaceCommand to intercept H.264 data after GDI decode.
+         * Store the original callback per-connection to avoid clobbering
+         * when multiple RDP sessions are active concurrently. */
+        guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
+        rdp_client->orig_surface_command = (void*) rdpgfx->SurfaceCommand;
+        rdpgfx->SurfaceCommand = guac_rdp_gfx_surface_command;
+
+        guac_client_log(client, GUAC_LOG_INFO,
+                "H.264 passthrough enabled for RDPGFX channel.");
+    }
 
 }
 
@@ -120,4 +240,3 @@ void guac_rdp_rdpgfx_load_plugin(rdpContext* context) {
     guac_freerdp_dynamic_channel_collection_add(context->settings, "rdpgfx", NULL);
 
 }
-
