@@ -17,6 +17,7 @@
  * under the License.
  */
 
+#include "config.h"
 #include "channels/rdpei.h"
 #include "plugins/channels.h"
 #include "rdp.h"

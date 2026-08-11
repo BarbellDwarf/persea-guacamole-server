@@ -161,6 +161,10 @@ void guac_rdp_disp_load_plugin(rdpContext* context) {
 void guac_rdp_disp_set_size(guac_rdp_disp* disp, guac_rdp_settings* settings,
         freerdp* rdp_inst, int width, int height) {
 
+    /* Guard against NULL disp — can be called before channel is initialized */
+    if (disp == NULL)
+        return;
+
     guac_rect resize = {
         .left = 0,
         .top = 0,

@@ -103,6 +103,11 @@ int guac_rdp_user_size_handler(guac_user* user, int width, int height) {
 
     guac_client* client = user->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
+
+    /* Guard against early size messages before RDP is fully connected */
+    if (rdp_client == NULL || rdp_client->settings == NULL)
+        return 0;
+
     guac_rdp_settings* settings = rdp_client->settings;
     freerdp* rdp_inst = rdp_client->rdp_inst;
 
