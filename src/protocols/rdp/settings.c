@@ -156,6 +156,7 @@ const char* GUAC_RDP_CLIENT_ARGS[] = {
 
     "force-lossless",
     "normalize-clipboard",
+    "secondary-monitors",
     NULL
 };
 
@@ -767,6 +768,13 @@ enum RDP_ARGS_IDX {
      */
     IDX_NORMALIZE_CLIPBOARD,
 
+    /**
+     * The maximum number of secondary monitors the client may request (in
+     * addition to the primary), enabling RDP multi-monitor. 0 (the default)
+     * disables multi-monitor.
+     */
+    IDX_SECONDARY_MONITORS,
+
     RDP_ARGS_COUNT
 };
 
@@ -1306,6 +1314,11 @@ guac_rdp_settings* guac_rdp_parse_args(guac_user* user,
                 "Defaulting to no resize method.", argv[IDX_RESIZE_METHOD]);
         settings->resize_method = GUAC_RESIZE_NONE;
     }
+
+    /* Maximum secondary monitors (default 0 = multi-monitor disabled) */
+    settings->max_secondary_monitors =
+        guac_user_parse_args_int(user, GUAC_RDP_CLIENT_ARGS, argv,
+                IDX_SECONDARY_MONITORS, 0);
 
     /* RDP Graphics Pipeline enable/disable */
     settings->enable_gfx =

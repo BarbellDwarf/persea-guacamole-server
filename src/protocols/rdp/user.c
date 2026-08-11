@@ -41,6 +41,7 @@
 
 #include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
 
 int guac_rdp_user_join_handler(guac_user* user, int argc, char** argv) {
 
@@ -101,6 +102,17 @@ int guac_rdp_user_join_handler(guac_user* user, int argc, char** argv) {
 
         /* Display size change events */
         user->size_handler = guac_rdp_user_size_handler;
+
+        /* Advertise the maximum number of secondary monitors permitted so a
+         * multi-monitor client can offer the right number of monitor windows */
+        if (settings->max_secondary_monitors > 0) {
+            char max_monitors[16];
+            snprintf(max_monitors, sizeof(max_monitors), "%d",
+                    settings->max_secondary_monitors);
+            guac_client_stream_argv(user->client, user->socket, "text/plain",
+                    "secondary-monitors", max_monitors);
+            guac_socket_flush(user->socket);
+        }
 
         /* Set generic (non-filesystem) file upload handler */
         user->file_handler = guac_rdp_user_file_handler;

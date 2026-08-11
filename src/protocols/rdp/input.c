@@ -112,12 +112,22 @@ int guac_rdp_user_size_handler(guac_user* user, int width, int height,
     guac_rdp_settings* settings = rdp_client->settings;
     freerdp* rdp_inst = rdp_client->rdp_inst;
 
-    /* Convert client pixels to remote pixels */
-    width  = width  * settings->resolution / user->info.optimal_resolution;
-    height = height * settings->resolution / user->info.optimal_resolution;
+    /* Convert client pixels to remote pixels (a non-positive size is a
+     * monitor-close request and is passed through unchanged) */
+    if (width > 0)
+        width  = width  * settings->resolution / user->info.optimal_resolution;
+    if (height > 0)
+        height = height * settings->resolution / user->info.optimal_resolution;
 
-    /* Send display update */
-    guac_rdp_disp_set_size(rdp_client->disp, settings, rdp_inst, width, height);
+    /* When multi-monitor is enabled, the x_position carries the (contiguous)
+     * monitor index; update that monitor within the layout. Otherwise perform
+     * a plain single-monitor resize. */
+    if (settings->max_secondary_monitors > 0)
+        guac_rdp_disp_set_monitor(rdp_client->disp, settings, rdp_inst,
+                x_position, width, height);
+    else
+        guac_rdp_disp_set_size(rdp_client->disp, settings, rdp_inst,
+                width, height);
 
     return 0;
 

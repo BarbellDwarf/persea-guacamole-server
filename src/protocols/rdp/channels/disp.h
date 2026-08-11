@@ -44,6 +44,32 @@
 #define GUAC_RDP_DISP_UPDATE_INTERVAL 500
 
 /**
+ * The maximum number of monitors (primary plus secondaries) supported for a
+ * single RDP connection.
+ */
+#define GUAC_RDP_MAX_MONITORS 4
+
+/**
+ * A single monitor within the client-requested multi-monitor layout.
+ */
+typedef struct guac_rdp_monitor {
+
+    /**
+     * The width and height of this monitor, in pixels.
+     */
+    int width;
+    int height;
+
+    /**
+     * The X offset of this monitor's left edge within the combined desktop, in
+     * pixels (the sum of the widths of all monitors to its left). Monitors are
+     * tiled left-to-right and top-aligned.
+     */
+    int left;
+
+} guac_rdp_monitor;
+
+/**
  * Display size update module.
  */
 typedef struct guac_rdp_disp {
@@ -79,6 +105,20 @@ typedef struct guac_rdp_disp {
      * reestablished.
      */
     int reconnect_needed;
+
+    /**
+     * The per-monitor layout requested by the client, tiled left-to-right.
+     * monitors[0] is the primary. Only the first monitor_count entries are
+     * valid. Used only when multi-monitor is enabled (max_secondary_monitors
+     * greater than 0).
+     */
+    guac_rdp_monitor monitors[GUAC_RDP_MAX_MONITORS];
+
+    /**
+     * The number of currently-active monitors, or 0 if no multi-monitor
+     * request has been received (single-monitor mode).
+     */
+    int monitor_count;
 
 } guac_rdp_disp;
 
@@ -157,6 +197,37 @@ void guac_rdp_disp_load_plugin(rdpContext* context);
  */
 void guac_rdp_disp_set_size(guac_rdp_disp* disp, guac_rdp_settings* settings,
         freerdp* rdp_inst, int width, int height);
+
+/**
+ * Adds, resizes, or removes a monitor within the client-requested
+ * multi-monitor layout, then sends the resulting layout to the RDP server via
+ * the Display Control channel (and republishes the layout to the client). A
+ * positive size adds or updates the monitor at the given contiguous index; a
+ * non-positive size removes the (secondary) monitor at that index. The primary
+ * monitor (index 0) cannot be removed. Monitors are tiled left-to-right and
+ * top-aligned; widths are rounded to comply with RDP restrictions.
+ *
+ * @param disp
+ *     The display update module.
+ *
+ * @param settings
+ *     The RDP client settings for the current or pending session.
+ *
+ * @param rdp_inst
+ *     The FreeRDP instance for the current session, or NULL if none.
+ *
+ * @param index
+ *     The contiguous monitor index (0 = primary).
+ *
+ * @param width
+ *     The desired monitor width in pixels, or a non-positive value to remove
+ *     the monitor.
+ *
+ * @param height
+ *     The desired monitor height in pixels.
+ */
+void guac_rdp_disp_set_monitor(guac_rdp_disp* disp, guac_rdp_settings* settings,
+        freerdp* rdp_inst, int index, int width, int height);
 
 /**
  * Sends an actual display update request to the RDP server based on previous

@@ -653,10 +653,17 @@ typedef struct guac_rdp_settings {
      */
     int recording_write_existing;
 
-    /** 
+    /**
      * The method to apply when the user's display changes size.
      */
     guac_rdp_resize_method resize_method;
+
+    /**
+     * The maximum number of secondary monitors the client may request (in
+     * addition to the primary), enabling RDP multi-monitor via the Display
+     * Control channel. 0 disables multi-monitor.
+     */
+    int max_secondary_monitors;
 
     /**
      * Whether audio input (microphone) is enabled.
