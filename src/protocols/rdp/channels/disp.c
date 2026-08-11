@@ -85,6 +85,10 @@ static void guac_rdp_disp_channel_connected(rdpContext* context,
     if (strcmp(args->name, DISP_DVC_CHANNEL_NAME) != 0)
         return;
 
+    /* Abort if display update module is not yet initialized */
+    if (guac_disp == NULL)
+        return;
+
     /* Init module with current display size */
     guac_rdp_disp_set_size(guac_disp, rdp_client->settings,
             context->instance, guac_rdp_get_width(context->instance),
@@ -125,6 +129,10 @@ static void guac_rdp_disp_channel_disconnected(rdpContext* context,
 
     /* Ignore disconnection event if it's not for the Display Update channel */
     if (strcmp(args->name, DISP_DVC_CHANNEL_NAME) != 0)
+        return;
+
+    /* Abort if display update module is not yet initialized */
+    if (guac_disp == NULL)
         return;
 
     /* Channel is no longer connected */
