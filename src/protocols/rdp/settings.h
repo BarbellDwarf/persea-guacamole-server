@@ -131,6 +131,31 @@ typedef enum guac_rdp_security {
 } guac_rdp_security;
 
 /**
+ * All supported authentication packages for RDP NLA.
+ */
+typedef enum guac_rdp_auth_package {
+
+    /**
+     * NTLM-based authentication. Still the default for Windows, but being
+     * phased out in favor of Kerberos due to security concerns.
+     */
+    GUAC_AUTH_PKG_NTLM,
+
+    /**
+     * Kerberos-based authentication, supported by FreeRDP3. Preferred over
+     * NTLM for its superior security properties.
+     */
+    GUAC_AUTH_PKG_KERBEROS,
+
+    /**
+     * Allow the client and server to negotiate without preferring one
+     * authentication package over the other.
+     */
+    GUAC_AUTH_PKG_ANY
+
+} guac_rdp_auth_package;
+
+/**
  * All supported combinations screen resize methods.
  */
 typedef enum guac_rdp_resize_method {
@@ -300,6 +325,23 @@ typedef struct guac_rdp_settings {
      * The type of security to use for the connection.
      */
     guac_rdp_security security_mode;
+
+    /**
+     * The authentication package to use for NLA.
+     */
+    guac_rdp_auth_package auth_pkg;
+
+    /**
+     * When using Kerberos authentication, the URL of the KDC. May be NULL
+     * to use the system default from krb5.conf.
+     */
+    char* kdc_url;
+
+    /**
+     * When using Kerberos authentication, the path to the ticket cache file.
+     * May be NULL to use the default credential cache.
+     */
+    char* kerberos_cache;
 
     /**
      * Whether bad server certificates should be ignored.
