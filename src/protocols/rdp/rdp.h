@@ -133,6 +133,13 @@ typedef struct guac_rdp_client {
     guac_display_render_thread* render_thread;
 
     /**
+     * The original GFX SurfaceCommand handler installed by
+     * gdi_graphics_pipeline_init(). Stored per-connection so multiple
+     * concurrent RDP sessions don't clobber each other's callback.
+     */
+    void* orig_surface_command;
+
+    /**
      * Queue of mouse, keyboard, and touch events. These events are accumulated
      * and flushed within the RDP client thread to avoid spending excessive
      * time within Guacamole's event handlers. If an attempt to send an RDP

@@ -107,8 +107,8 @@ static void guac_rdp_send_key_event(guac_rdp_client* rdp_client,
 
     /* Send actual key */
     pthread_mutex_lock(&(rdp_client->message_lock));
-    GUAC_RDP_CONTEXT(rdp_inst)->input->KeyboardEvent(
-            GUAC_RDP_CONTEXT(rdp_inst)->input, flags | pressed_flags, scancode);
+    freerdp_input_send_keyboard_event(GUAC_RDP_CONTEXT(rdp_inst)->input,
+            flags | pressed_flags, scancode);
     pthread_mutex_unlock(&(rdp_client->message_lock));
 
 }
@@ -137,8 +137,8 @@ static void guac_rdp_send_unicode_event(guac_rdp_client* rdp_client,
 
     /* Send Unicode event */
     pthread_mutex_lock(&(rdp_client->message_lock));
-    GUAC_RDP_CONTEXT(rdp_inst)->input->UnicodeKeyboardEvent(
-            GUAC_RDP_CONTEXT(rdp_inst)->input, 0, codepoint);
+    freerdp_input_send_unicode_keyboard_event(GUAC_RDP_CONTEXT(rdp_inst)->input,
+            0, codepoint);
     pthread_mutex_unlock(&(rdp_client->message_lock));
 
 }
@@ -167,8 +167,8 @@ static void guac_rdp_send_synchronize_event(guac_rdp_client* rdp_client,
 
     /* Synchronize lock key states */
     pthread_mutex_lock(&(rdp_client->message_lock));
-    GUAC_RDP_CONTEXT(rdp_inst)->input->SynchronizeEvent(
-            GUAC_RDP_CONTEXT(rdp_inst)->input, flags);
+    freerdp_input_send_synchronize_event(GUAC_RDP_CONTEXT(rdp_inst)->input,
+            flags);
     pthread_mutex_unlock(&(rdp_client->message_lock));
 
 }

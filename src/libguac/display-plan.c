@@ -23,11 +23,15 @@
 #include "guacamole/client.h"
 #include "guacamole/display.h"
 #include "guacamole/fifo.h"
+#include "guacamole/layer.h"
 #include "guacamole/mem.h"
 #include "guacamole/protocol.h"
+#include "guacamole/rect.h"
 #include "guacamole/socket.h"
+#include "guacamole/stream.h"
 #include "guacamole/timestamp.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <cairo/cairo.h>
 
@@ -369,6 +373,120 @@ void guac_display_plan_free(guac_display_plan* plan) {
     guac_mem_free(plan);
 }
 
+/**
+ * Sends raw H.264 NAL unit data from the given layer to all connected clients
+ * as a custom "h264" instruction followed by blob data and an end instruction.
+ * After sending, the layer's H.264 data is freed and set to NULL.
+ *
+ * @param client
+ *     The Guacamole client to send to.
+ *
+ * @param socket
+ *     The socket to write instructions to.
+ *
+ * @param layer
+ *     The display layer containing H.264 data to send.
+ */
+/**
+ * Sends a single H.264 frame to all connected clients as a custom "h264"
+ * instruction followed by blob data and an end instruction.
+ */
+static void guac_display_plan_send_h264_frame(guac_client* client,
+        guac_socket* socket, guac_display_layer* layer,
+        struct guac_h264_frame* frame) {
+
+    guac_stream* stream = guac_client_alloc_stream(client);
+
+    /* Build h264 instruction:
+     * h264 <stream> <layer> <keyframe> <x> <y> <width> <height> */
+    char arg_bufs[7][16];
+    int vals[] = {
+        stream->index,
+        layer->layer->index,
+        frame->is_keyframe,
+        frame->rect.left,
+        frame->rect.top,
+        guac_rect_width(&frame->rect),
+        guac_rect_height(&frame->rect)
+    };
+
+    guac_socket_instruction_begin(socket);
+    guac_socket_write_string(socket, "4.h264");
+    for (int i = 0; i < 7; i++) {
+        int n = snprintf(arg_bufs[i], sizeof(arg_bufs[i]), "%d", vals[i]);
+        char len_buf[8];
+        snprintf(len_buf, sizeof(len_buf), ",%d.", n);
+        guac_socket_write_string(socket, len_buf);
+        guac_socket_write_string(socket, arg_bufs[i]);
+    }
+    guac_socket_write_string(socket, ";");
+    guac_socket_instruction_end(socket);
+
+    /* Send H.264 NAL unit data as blob stream */
+    guac_protocol_send_blobs(socket, stream, frame->data, frame->length);
+    guac_protocol_send_end(socket, stream);
+    guac_client_free_stream(client, stream);
+
+}
+
+/**
+ * Sends all queued H.264 frames from the given layer to connected clients,
+ * freeing each frame after sending. Frames are sent in order to preserve
+ * the H.264 reference chain.
+ *
+ * @return
+ *     The number of frames sent.
+ */
+static int guac_display_plan_flush_h264(guac_client* client,
+        guac_socket* socket, guac_display_layer* layer) {
+
+    int sent = 0;
+    struct guac_h264_frame* frame = layer->h264_queue;
+
+    while (frame != NULL) {
+        struct guac_h264_frame* next = frame->next;
+
+        /* Skip P-frames until first keyframe has been sent */
+        if (!frame->is_keyframe && !layer->h264_keyframe_sent) {
+            guac_client_log(client, GUAC_LOG_DEBUG,
+                    "H.264: dropping %u byte delta (no keyframe yet)",
+                    frame->length);
+            guac_mem_free(frame->data);
+            guac_mem_free(frame);
+            frame = next;
+            continue;
+        }
+
+        guac_display_plan_send_h264_frame(client, socket, layer, frame);
+
+        if (frame->is_keyframe)
+            layer->h264_keyframe_sent = 1;
+
+        guac_client_log(client, GUAC_LOG_DEBUG,
+                "H.264: sent %u bytes, %s, %dx%d",
+                frame->length,
+                frame->is_keyframe ? "KEYFRAME" : "delta",
+                guac_rect_width(&frame->rect),
+                guac_rect_height(&frame->rect));
+
+        guac_mem_free(frame->data);
+        guac_mem_free(frame);
+        frame = next;
+        sent++;
+    }
+
+    layer->h264_queue = NULL;
+    layer->h264_queue_tail = NULL;
+    layer->h264_queue_length = 0;
+
+    if (sent > 0)
+        guac_client_log(client, GUAC_LOG_DEBUG,
+                "H.264 passthrough: flushed %d frames", sent);
+
+    return sent;
+
+}
+
 void guac_display_plan_apply(guac_display_plan* plan) {
 
     guac_display* display = plan->display;
@@ -379,6 +497,40 @@ void guac_display_plan_apply(guac_display_plan* plan) {
      * AFTER the non-image instructions have finished being written */
     guac_fifo_lock(&display->ops);
 
+    /* Send any pending H.264 passthrough data before dispatching operations
+     * to worker threads. This runs while the ops FIFO is locked, so worker
+     * threads have not started yet and there is no socket contention.
+     *
+     * We track up to 8 unique layers that had H.264 data sent, so we can
+     * skip their IMG operations below. In practice there is usually only
+     * one (the default layer). */
+    guac_display_layer* h264_layers[8] = { NULL };
+    int h264_layer_count = 0;
+
+    for (int i = 0; i < plan->length && h264_layer_count < 8; i++) {
+
+        guac_display_layer* layer = plan->ops[i].layer;
+        if (layer->h264_queue == NULL)
+            continue;
+
+        /* Check if we already flushed H.264 for this layer */
+        int already_sent = 0;
+        for (int j = 0; j < h264_layer_count; j++) {
+            if (h264_layers[j] == layer) {
+                already_sent = 1;
+                break;
+            }
+        }
+
+        if (already_sent)
+            continue;
+
+        /* Flush all queued H.264 frames for this layer */
+        if (guac_display_plan_flush_h264(client, client->socket, layer) > 0)
+            h264_layers[h264_layer_count++] = layer;
+
+    }
+
     /* Immediately send instructions for all updates that do not involve
      * significant processing (do not involve encoding anything). This allows
      * us to use the worker threads solely for encoding, reducing contention
@@ -386,6 +538,22 @@ void guac_display_plan_apply(guac_display_plan* plan) {
     for (int i = 0; i < plan->length; i++) {
 
         guac_display_layer* display_layer = op->layer;
+
+        /* Skip all operations for layers that had H.264 data sent — the
+         * H.264 stream replaces JPEG/PNG/WebP encoding entirely */
+        int is_h264_layer = 0;
+        for (int j = 0; j < h264_layer_count; j++) {
+            if (h264_layers[j] == display_layer) {
+                is_h264_layer = 1;
+                break;
+            }
+        }
+
+        if (is_h264_layer) {
+            op++;
+            continue;
+        }
+
         switch (op->type) {
 
             case GUAC_DISPLAY_PLAN_OPERATION_COPY:

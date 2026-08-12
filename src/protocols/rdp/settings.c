@@ -78,6 +78,9 @@ const char* GUAC_RDP_CLIENT_ARGS[] = {
     "server-layout",
     "security",
     "ignore-cert",
+    "auth-pkg",
+    "kdc-url",
+    "kerberos-cache",
     "cert-tofu",
     "cert-fingerprints",
     "disable-auth",
@@ -96,6 +99,7 @@ const char* GUAC_RDP_CLIENT_ARGS[] = {
     "disable-offscreen-caching",
     "disable-glyph-caching",
     "disable-gfx",
+    "enable-h264",
     "preconnection-id",
     "preconnection-blob",
     "timezone",
@@ -152,6 +156,7 @@ const char* GUAC_RDP_CLIENT_ARGS[] = {
 
     "force-lossless",
     "normalize-clipboard",
+    "secondary-monitors",
     NULL
 };
 
@@ -304,6 +309,24 @@ enum RDP_ARGS_IDX {
     IDX_IGNORE_CERT,
 
     /**
+     * The authentication package to use for NLA. Valid values are "ntlm",
+     * "kerberos", or blank (negotiate both).
+     */
+    IDX_AUTH_PKG,
+
+    /**
+     * When using Kerberos authentication, the URL of the KDC server. If
+     * blank, the system krb5.conf default will be used.
+     */
+    IDX_KDC_URL,
+
+    /**
+     * When using Kerberos authentication, the path to the Kerberos ticket
+     * cache file. If blank, the default credential cache will be used.
+     */
+    IDX_KERBEROS_CACHE,
+
+    /**
      * "true" if a server certificate should be trusted the first time that
      * a connection is established, and then subsequently checked for validity,
      * or "false" if that behavior should not be forced. Whether or not the
@@ -418,6 +441,12 @@ enum RDP_ARGS_IDX {
      * Graphics Pipeline Extension should be used if available.
      */
     IDX_DISABLE_GFX,
+
+    /**
+     * Whether H.264 passthrough should be enabled, negotiating GfxH264 and
+     * GfxAVC444 with the RDP server.
+     */
+    IDX_ENABLE_H264,
 
     /**
      * The preconnection ID to send within the preconnection PDU when
@@ -739,6 +768,13 @@ enum RDP_ARGS_IDX {
      */
     IDX_NORMALIZE_CLIPBOARD,
 
+    /**
+     * The maximum number of secondary monitors the client may request (in
+     * addition to the primary), enabling RDP multi-monitor. 0 (the default)
+     * disables multi-monitor.
+     */
+    IDX_SECONDARY_MONITORS,
+
     RDP_ARGS_COUNT
 };
 
@@ -841,6 +877,29 @@ guac_rdp_settings* guac_rdp_parse_args(guac_user* user,
         guac_user_log(user, GUAC_LOG_INFO, "No security mode specified. Defaulting to security mode negotiation with server.");
         settings->security_mode = GUAC_SECURITY_ANY;
     }
+
+    /* Parse authentication package */
+    if (strcmp(argv[IDX_AUTH_PKG], "kerberos") == 0) {
+        guac_user_log(user, GUAC_LOG_INFO, "Authentication package: Kerberos");
+        settings->auth_pkg = GUAC_AUTH_PKG_KERBEROS;
+    }
+    else if (strcmp(argv[IDX_AUTH_PKG], "ntlm") == 0) {
+        guac_user_log(user, GUAC_LOG_INFO, "Authentication package: NTLM");
+        settings->auth_pkg = GUAC_AUTH_PKG_NTLM;
+    }
+    else {
+        guac_user_log(user, GUAC_LOG_INFO,
+                "No authentication package specified. Defaulting to negotiate.");
+        settings->auth_pkg = GUAC_AUTH_PKG_ANY;
+    }
+
+    /* Kerberos KDC URL */
+    settings->kdc_url = guac_user_parse_args_string(user,
+            GUAC_RDP_CLIENT_ARGS, argv, IDX_KDC_URL, NULL);
+
+    /* Kerberos ticket cache */
+    settings->kerberos_cache = guac_user_parse_args_string(user,
+            GUAC_RDP_CLIENT_ARGS, argv, IDX_KERBEROS_CACHE, NULL);
 
     /* Set hostname */
     settings->hostname =
@@ -1256,10 +1315,20 @@ guac_rdp_settings* guac_rdp_parse_args(guac_user* user,
         settings->resize_method = GUAC_RESIZE_NONE;
     }
 
+    /* Maximum secondary monitors (default 0 = multi-monitor disabled) */
+    settings->max_secondary_monitors =
+        guac_user_parse_args_int(user, GUAC_RDP_CLIENT_ARGS, argv,
+                IDX_SECONDARY_MONITORS, 0);
+
     /* RDP Graphics Pipeline enable/disable */
     settings->enable_gfx =
         !guac_user_parse_args_boolean(user, GUAC_RDP_CLIENT_ARGS, argv,
                 IDX_DISABLE_GFX, 0);
+
+    /* H.264 passthrough enable/disable */
+    settings->enable_h264 =
+        guac_user_parse_args_boolean(user, GUAC_RDP_CLIENT_ARGS, argv,
+                IDX_ENABLE_H264, 0);
 
     /* Session color depth */
     settings->color_depth =
@@ -1427,6 +1496,10 @@ void guac_rdp_settings_free(guac_rdp_settings* settings) {
     guac_mem_free(settings->username);
     guac_mem_free(settings->printer_name);
 
+    /* Free Kerberos settings */
+    guac_mem_free(settings->kdc_url);
+    guac_mem_free(settings->kerberos_cache);
+
     /* Free channel name array */
     if (settings->svc_names != NULL) {
 
@@ -1586,6 +1659,10 @@ void guac_rdp_push_settings(guac_client* client,
 
         freerdp_settings_set_bool(rdp_settings, FreeRDP_SupportGraphicsPipeline, TRUE);
         freerdp_settings_set_bool(rdp_settings, FreeRDP_RemoteFxCodec, TRUE);
+        if (guac_settings->enable_h264) {
+            freerdp_settings_set_bool(rdp_settings, FreeRDP_GfxH264, TRUE);
+            freerdp_settings_set_bool(rdp_settings, FreeRDP_GfxAVC444, FALSE);
+        }
 
         if (freerdp_settings_get_uint32(rdp_settings, FreeRDP_ColorDepth) != RDP_GFX_REQUIRED_DEPTH) {
             guac_client_log(client, GUAC_LOG_WARNING, "Ignoring requested "
@@ -1713,12 +1790,36 @@ void guac_rdp_push_settings(guac_client* client,
 
     }
 
+    /* Authentication package (Kerberos/NTLM) */
+    switch (guac_settings->auth_pkg) {
+        case GUAC_AUTH_PKG_NTLM:
+            freerdp_settings_set_string(rdp_settings,
+                    FreeRDP_AuthenticationPackageList, "ntlm,!kerberos");
+            break;
+        case GUAC_AUTH_PKG_KERBEROS:
+            freerdp_settings_set_string(rdp_settings,
+                    FreeRDP_AuthenticationPackageList, "!ntlm,kerberos");
+            break;
+        case GUAC_AUTH_PKG_ANY:
+            freerdp_settings_set_string(rdp_settings,
+                    FreeRDP_AuthenticationPackageList, "ntlm,kerberos");
+            break;
+    }
+
+    if (guac_settings->kdc_url != NULL)
+        freerdp_settings_set_string(rdp_settings,
+                FreeRDP_KerberosKdcUrl, guac_settings->kdc_url);
+
+    if (guac_settings->kerberos_cache != NULL)
+        freerdp_settings_set_string(rdp_settings,
+                FreeRDP_KerberosCache, guac_settings->kerberos_cache);
+
     /* Security */
     freerdp_settings_set_bool(rdp_settings, FreeRDP_Authentication, !guac_settings->disable_authentication);
     freerdp_settings_set_bool(rdp_settings, FreeRDP_IgnoreCertificate, guac_settings->ignore_certificate);
     freerdp_settings_set_bool(rdp_settings, FreeRDP_AutoAcceptCertificate, guac_settings->certificate_tofu);
     if (guac_settings->certificate_fingerprints != NULL)
-        freerdp_settings_set_string(rdp_settings, FreeRDP_CertificateAcceptedFingerprints, 
+        freerdp_settings_set_string(rdp_settings, FreeRDP_CertificateAcceptedFingerprints,
                 guac_strdup(guac_settings->certificate_fingerprints));
 
 
@@ -1821,6 +1922,10 @@ void guac_rdp_push_settings(guac_client* client,
 
         rdp_settings->SupportGraphicsPipeline = TRUE;
         rdp_settings->RemoteFxCodec = TRUE;
+        if (settings->enable_h264) {
+            rdp_settings->GfxH264 = TRUE;
+            rdp_settings->GfxAVC444 = FALSE;
+        }
 
         if (rdp_settings->ColorDepth != RDP_GFX_REQUIRED_DEPTH) {
             guac_client_log(client, GUAC_LOG_WARNING, "Ignoring requested "
