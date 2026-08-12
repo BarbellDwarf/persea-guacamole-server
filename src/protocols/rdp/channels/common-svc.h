@@ -38,8 +38,16 @@
  * The maximum number of bytes that the RDP server will be allowed to send
  * within any single write operation, regardless of the number of chunks that
  * write is split into. Bytes beyond this limit may be dropped.
+ *
+ * 2 MiB: the RDP channel streams file data in ~1MB chunks (one rdpdr write
+ * request per message, channel buffer + PDU overhead ≈ 1048632 bytes for the
+ * maximum negotiated buffer). The previous cap of exactly 1048576 truncated
+ * every chunk by its overhead, corrupting all files larger than ~1MB. 2 MiB
+ * covers the channel maximum plus overhead with headroom; the whole file is
+ * never assembled in memory (each chunk is written to disk in sequence), so
+ * arbitrarily large files transfer correctly.
  */
-#define GUAC_SVC_MAX_ASSEMBLED_LENGTH 1048576
+#define GUAC_SVC_MAX_ASSEMBLED_LENGTH (2 * 1024 * 1024)
 
 /**
  * Structure describing a static virtual channel, and the corresponding
