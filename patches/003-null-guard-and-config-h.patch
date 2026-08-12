@@ -1,0 +1,79 @@
+diff --git a/src/protocols/rdp/channels/common-svc.c b/src/protocols/rdp/channels/common-svc.c
+index 774316f4..d4e70243 100644
+--- a/src/protocols/rdp/channels/common-svc.c
++++ b/src/protocols/rdp/channels/common-svc.c
+@@ -17,6 +17,7 @@
+  * under the License.
+  */
+ 
++#include "config.h"
+ #include "channels/common-svc.h"
+ #include "plugins/channels.h"
+ #include "rdp.h"
+diff --git a/src/protocols/rdp/channels/disp.c b/src/protocols/rdp/channels/disp.c
+index 0293843c..94f862b1 100644
+--- a/src/protocols/rdp/channels/disp.c
++++ b/src/protocols/rdp/channels/disp.c
+@@ -161,6 +161,10 @@ void guac_rdp_disp_load_plugin(rdpContext* context) {
+ void guac_rdp_disp_set_size(guac_rdp_disp* disp, guac_rdp_settings* settings,
+         freerdp* rdp_inst, int width, int height) {
+ 
++    /* Guard against NULL disp — can be called before channel is initialized */
++    if (disp == NULL)
++        return;
++
+     guac_rect resize = {
+         .left = 0,
+         .top = 0,
+diff --git a/src/protocols/rdp/channels/pipe-svc.c b/src/protocols/rdp/channels/pipe-svc.c
+index 68d43488..4a5a3e9e 100644
+--- a/src/protocols/rdp/channels/pipe-svc.c
++++ b/src/protocols/rdp/channels/pipe-svc.c
+@@ -17,6 +17,7 @@
+  * under the License.
+  */
+ 
++#include "config.h"
+ #include "channels/common-svc.h"
+ #include "channels/pipe-svc.h"
+ #include "common/list.h"
+diff --git a/src/protocols/rdp/channels/rdpei.c b/src/protocols/rdp/channels/rdpei.c
+index a94faa9f..317e39dd 100644
+--- a/src/protocols/rdp/channels/rdpei.c
++++ b/src/protocols/rdp/channels/rdpei.c
+@@ -17,6 +17,7 @@
+  * under the License.
+  */
+ 
++#include "config.h"
+ #include "channels/rdpei.h"
+ #include "plugins/channels.h"
+ #include "rdp.h"
+diff --git a/src/protocols/rdp/channels/rdpgfx.c b/src/protocols/rdp/channels/rdpgfx.c
+index 0fae972f..327e7c2b 100644
+--- a/src/protocols/rdp/channels/rdpgfx.c
++++ b/src/protocols/rdp/channels/rdpgfx.c
+@@ -17,6 +17,7 @@
+  * under the License.
+  */
+ 
++#include "config.h"
+ #include "channels/rdpgfx.h"
+ #include "plugins/channels.h"
+ #include "rdp.h"
+diff --git a/src/protocols/rdp/input.c b/src/protocols/rdp/input.c
+index 34f9e7c4..d0f7e31f 100644
+--- a/src/protocols/rdp/input.c
++++ b/src/protocols/rdp/input.c
+@@ -103,6 +103,11 @@ int guac_rdp_user_size_handler(guac_user* user, int width, int height) {
+ 
+     guac_client* client = user->client;
+     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
++
++    /* Guard against early size messages before RDP is fully connected */
++    if (rdp_client == NULL || rdp_client->settings == NULL)
++        return 0;
++
+     guac_rdp_settings* settings = rdp_client->settings;
+     freerdp* rdp_inst = rdp_client->rdp_inst;
+ 
