@@ -1,0 +1,104 @@
+name: Upstream release tracker
+
+# Watches apache/guacamole-server for new stable releases and files an
+# issue on this repo when the persea-1.6.1-freerdp3 branch does not
+# contain the latest upstream tag yet. Apache publishes tags only (no
+# GitHub Releases), so the check compares tags by version order.
+
+on:
+  schedule:
+    # Weekly: Monday 06:00 UTC
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: persea-1.6.1-freerdp3
+          fetch-depth: 0
+
+      - name: Find the latest stable upstream tag
+        id: latest
+        env:
+          UPSTREAM: https://github.com/apache/guacamole-server.git
+        run: |
+          set -euo pipefail
+          LATEST=$(git ls-remote --tags "$UPSTREAM" \
+            | grep -oE 'refs/tags/[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sed 's|refs/tags/||' \
+            | sort -V \
+            | tail -1)
+          if [ -z "$LATEST" ]; then
+            echo "No stable upstream tags found; nothing to track."
+            echo "latest=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "Latest stable upstream tag: $LATEST"
+
+      - name: Check whether the fork branch contains it
+        id: check
+        if: steps.latest.outputs.latest != ''
+        env:
+          UPSTREAM: https://github.com/apache/guacamole-server.git
+          BRANCH: persea-1.6.1-freerdp3
+          LATEST_TAG: ${{ steps.latest.outputs.latest }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 "$UPSTREAM" tag "$LATEST_TAG" 2>/dev/null || true
+          if git merge-base --is-ancestor "$LATEST_TAG" "origin/$BRANCH"; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            echo "Fork branch already contains $LATEST_TAG"
+          else
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            echo "Fork branch does NOT contain $LATEST_TAG"
+          fi
+
+      - name: File a tracker issue
+        if: steps.check.outputs.merged == 'false'
+        env:
+          TAG: ${{ steps.latest.outputs.latest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --label upstream \
+            --state open --json number --jq 'length')
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "An upstream tracker issue is already open; keeping it."
+            exit 0
+          fi
+          BODY="Apache released guacamole-server **$TAG** and the fork branch \`persea-1.6.1-freerdp3\` does not contain it yet (checked $(date -u +%Y-%m-%d)).
+          
+          To update the fork:
+          
+          1. Fetch upstream: \`git fetch https://github.com/apache/guacamole-server.git --tags\`
+          2. Merge (or rebase) \`$TAG\` into \`persea-1.6.1-freerdp3\`, keeping the persea patches applied on top
+          3. If the branch head moves, bump \`guacd-commit\` in the persea repo's \`.github/actions/build-guacd/action.yml\` (it also feeds the build cache key)
+          4. This issue closes automatically on the next tracker run once the branch contains \`$TAG\`"
+          gh issue create --repo "$GITHUB_REPOSITORY" --label upstream \
+            --title "upstream: guacamole-server $TAG released - rebase persea-1.6.1-freerdp3" \
+            --body "$BODY"
+
+      - name: Close the tracker issue when up to date
+        if: steps.check.outputs.merged == 'true'
+        env:
+          TAG: ${{ steps.latest.outputs.latest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --label upstream \
+            --state open --json number --jq '.[].number')
+          if [ -z "$OPEN" ]; then
+            echo "No open tracker issue; the fork is up to date."
+            exit 0
+          fi
+          for N in $OPEN; do
+            gh issue close "$N" --repo "$GITHUB_REPOSITORY" \
+            --comment "The fork branch now contains $TAG - closing automatically."
+          done
